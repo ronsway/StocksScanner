@@ -28,13 +28,29 @@ const CONFIG_OPTIONS = {
   horizon: ['6 months', '1 year', '2 years', '5 years'],
   strategy: ['Value', 'Growth', 'Income / Dividend', 'Momentum'],
   cap: ['Small Cap', 'Mid Cap', 'Large Cap', 'Mega Cap'],
+  productType: ['Stocks', 'ETFs', 'Bonds', 'Other'],
 }
+
+// Profile fields with no default: clicking the active option clears them.
+const OPTIONAL_PROFILE_FIELDS = new Set(['productType'])
 
 const CONFIG_LABELS = {
   risk: 'Risk Tolerance',
   horizon: 'Investment Horizon',
   strategy: 'Strategy Focus',
   cap: 'Market Cap Focus',
+  productType: 'Product Type (optional)',
+}
+
+// Prompt wording for non-stock product types. Unset or 'Stocks' keeps the original stock prompt.
+const PRODUCT_TYPES = {
+  ETFs: { plural: 'ETFs', singular: 'ETF', desc: 'exchange-traded funds (prefer UCITS-compliant listings available to European retail investors)' },
+  Bonds: { plural: 'bonds or bond ETFs', singular: 'bond', desc: 'publicly traded bonds or bond ETFs with a resolvable exchange ticker' },
+  Other: { plural: 'other exchange-traded products', singular: 'exchange-traded product', desc: 'other publicly traded products such as ETCs/ETPs (commodities, crypto), closed-end funds or investment trusts' },
+}
+
+function nonStockProduct(profile) {
+  return (profile?.productType && PRODUCT_TYPES[profile.productType]) || null
 }
 
 const CONFIG_SHORT_LABELS = {
@@ -42,6 +58,7 @@ const CONFIG_SHORT_LABELS = {
   horizon: { '6 months': '6 Mo', '1 year': '1 Yr', '2 years': '2 Yr', '5 years': '5 Yr' },
   strategy: { Value: 'Value', Growth: 'Growth', 'Income / Dividend': 'Dividend', Momentum: 'Momentum' },
   cap: { 'Small Cap': 'Small', 'Mid Cap': 'Mid', 'Large Cap': 'Large', 'Mega Cap': 'Mega' },
+  productType: { Stocks: 'Stocks', ETFs: 'ETFs', Bonds: 'Bonds', Other: 'Other' },
 }
 
 const LOADING_STEPS = ['Screening Universe', 'Valuation Analysis', 'Pipeline & Catalysts', 'Risk Assessment', 'Building Report']
@@ -121,6 +138,8 @@ function buildRequestKey(sector, profile, specificTicker, aiProvider, house) {
       horizon: profile?.horizon || '',
       strategy: profile?.strategy || '',
       cap: profile?.cap || '',
+      // Unset and 'Stocks' send the same prompt, so they share a cache key.
+      productType: nonStockProduct(profile) ? profile.productType : '',
     },
     aiProvider: aiProvider || 'auto',
     houseId: house?.id || 'goldman',
@@ -162,8 +181,13 @@ function buildPrompt(sector, profile, specificTicker, house) {
   const isSingleStockMode = Boolean(normalizedTicker)
   const houseName = house?.fullName || 'Goldman Sachs'
   const houseStyle = house?.promptStyle || ''
+  // null → the original stock prompt, unchanged.
+  const product = nonStockProduct(profile)
+  const role = product ? 'investment analyst' : 'equity analyst'
+  const unit = product ? product.singular : 'stock'
+  const units = product ? product.plural : 'stocks'
 
-  return `You are a senior ${houseName} equity analyst. Generate a comprehensive ${isSingleStockMode ? `single-stock report centered on ${normalizedTicker} within` : 'stock screening report for'} the ${sector.name} sector.
+  return `You are a senior ${houseName} ${role}. Generate a comprehensive ${isSingleStockMode ? `single-${unit} report centered on ${normalizedTicker} within` : `${unit} screening report for`} the ${sector.name} sector.
 
 Research House Methodology:
 ${houseStyle}
@@ -172,7 +196,8 @@ Investment profile:
 - Risk tolerance: ${profile.risk}
 - Horizon: ${profile.horizon}
 - Strategy: ${profile.strategy}
-- Market cap focus: ${profile.cap}
+- Market cap focus: ${profile.cap}${product ? `
+- Product type: ${product.desc}` : ''}
 
 Return ONLY a valid JSON object with this exact structure (no markdown, no backticks):
 
@@ -226,7 +251,7 @@ Return ONLY a valid JSON object with this exact structure (no markdown, no backt
 }
 
 Requirements:
-- ${isSingleStockMode ? `Generate exactly 1 stock, and it must be ${normalizedTicker}` : `Generate exactly 10 stocks for the ${sector.name} sector`}
+- ${isSingleStockMode ? `Generate exactly 1 ${unit}, and it must be ${normalizedTicker}` : `Generate exactly 10 ${units} for the ${sector.name} sector`}
 - Tailor picks to the ${profile.risk} risk / ${profile.strategy} / ${profile.cap} profile
 - Use real, well-known ticker data from the ${sector.name} sector
 - All numbers should be realistic and grounded in current market data as of early 2026
@@ -235,7 +260,12 @@ Requirements:
 - risk should be 1-10 integer
 - buyPct + holdPct + sellPct should sum to 100
 - ratings: "STRONG BUY", "BUY", or "HOLD"
-- moat: "Strong", "Moderate", or "Weak"`
+- moat: "Strong", "Moderate", or "Weak"${product ? `
+- Every entry in "stocks" must be one of the ${product.plural} described above, never an individual company share; use its real exchange ticker and full fund/product name in "company"
+- Ignore the market cap focus where it does not apply to ${product.plural}
+- For fields that only apply to companies (pe, sectorAvgPe, revGrowth, de, moat) return "N/A" and set revGrowthPositive to true, unless a close equivalent exists: put the yield (distribution yield or yield to maturity) in divYield, and put key product facts (expense ratio, fund size, maturity, accumulating/distributing) in deNote and divNote
+- revBars: relative price or NAV trend over the last 5 years instead of revenue
+- bullTarget, bearTarget, currentPrice, entryLow, entryHigh, stopLoss: market price levels for the product` : ''}`
 }
 
 function renderReportHtml(data, profile, house) {
@@ -251,6 +281,7 @@ function renderReportHtml(data, profile, house) {
   }
 
   const moatEl = (moat) => {
+    if (moat === 'N/A') return '' // non-stock product types
     const cls = moat === 'Strong' ? 'badge-strong' : 'badge-mod'
     const icon = moat === 'Strong' ? '⬟' : '◈'
     return `<span class="scard-moat ${cls}">${icon} ${moat} Moat</span>`
@@ -270,7 +301,7 @@ function renderReportHtml(data, profile, house) {
       <td class="${stock.revGrowthPositive ? 'td-up' : 'td-down'}">${stock.revGrowth}</td>
       <td class="td-mono">${stock.de}</td>
       <td><span style="font-family:'JetBrains Mono',monospace;font-size:9px;color:var(--gold2)">${stock.divYield}</span></td>
-      <td>${stock.moat === 'Strong' ? '<span class="badge-strong">⬟ Strong</span>' : '<span class="badge-mod">◈ Moderate</span>'}</td>
+      <td>${stock.moat === 'Strong' ? '<span class="badge-strong">⬟ Strong</span>' : stock.moat === 'N/A' ? 'N/A' : '<span class="badge-mod">◈ Moderate</span>'}</td>
       <td class="td-up td-mono">${stock.bullTarget}</td>
       <td class="td-down td-mono">${stock.bearTarget}</td>
       <td style="color:${riskColor(stock.risk)};font-family:'JetBrains Mono',monospace;font-weight:600">${stock.risk}/10</td>
@@ -397,7 +428,8 @@ function renderReportHtml(data, profile, house) {
           <div class="rpt-meta-row">Risk Profile: <span class="rpt-meta-val">${safeProfile.risk}</span></div>
           <div class="rpt-meta-row">Horizon: <span class="rpt-meta-val">${safeProfile.horizon}</span></div>
           <div class="rpt-meta-row">Strategy: <span class="rpt-meta-val">${safeProfile.strategy}</span></div>
-          <div class="rpt-meta-row">Cap Focus: <span class="rpt-meta-val">${safeProfile.cap}</span></div>
+          <div class="rpt-meta-row">Cap Focus: <span class="rpt-meta-val">${safeProfile.cap}</span></div>${safeProfile.productType ? `
+          <div class="rpt-meta-row">Product: <span class="rpt-meta-val">${safeProfile.productType}</span></div>` : ''}
         </div>
       </div>
 
@@ -540,7 +572,11 @@ function App() {
   }, [house])
 
   const updateProfile = (group, value) => {
-    setProfile((prev) => ({ ...prev, [group]: value }))
+    setProfile((prev) => ({
+      ...prev,
+      // Optional fields toggle off when the active option is clicked again.
+      [group]: OPTIONAL_PROFILE_FIELDS.has(group) && prev[group] === value ? undefined : value,
+    }))
   }
 
   const persistHistory = (items) => {
@@ -592,7 +628,7 @@ function App() {
       .map((stock, idx) => `${idx + 1}. ${stock?.ticker || 'N/A'}${stock?.rating ? ` (${stock.rating})` : ''}`)
       .join('\n')
 
-    const profileLine = `${profile.risk} risk | ${profile.horizon} | ${profile.strategy} | ${profile.cap}`
+    const profileLine = `${profile.risk} risk | ${profile.horizon} | ${profile.strategy} | ${profile.cap}${profile.productType ? ` | ${profile.productType}` : ''}`
     const appUrl = window.location.origin
 
     return [
@@ -865,6 +901,7 @@ ${reportHtml}
                       key={`${group}-${option}`}
                       type="button"
                       className={`config-btn ${profile[group] === option ? 'active' : ''}`}
+                      aria-pressed={profile[group] === option}
                       onClick={() => updateProfile(group, option)}
                     >
                       {CONFIG_SHORT_LABELS[group][option]}

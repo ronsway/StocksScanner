@@ -267,7 +267,7 @@ MAX_HISTORY_ITEMS   = 20
 | `selectedSector` | object \| null | No | Currently selected sector object |
 | `specificTicker` | string | No | Optional single-ticker mode input |
 | `aiProvider` | string | localStorage | Selected AI provider (`auto`/`anthropic`/`openai`) |
-| `profile` | object | No | Investment profile (risk, horizon, strategy, cap) |
+| `profile` | object | No | Investment profile (risk, horizon, strategy, cap, optional productType) |
 | `isGenerating` | boolean | No | Whether an API call is in flight |
 | `showReport` | boolean | No | Whether the report section is visible |
 | `loadingStep` | number | No | Current loading animation step (0–4) |
@@ -287,6 +287,8 @@ Produces a deterministic JSON string key from the request parameters. Used to ma
 #### `buildPrompt(sector, profile, specificTicker)`
 
 Constructs the full user-facing prompt sent to the AI. Includes sector, investment profile, and the complete required JSON schema. In single-ticker mode, instructs the AI to generate exactly 1 stock.
+
+The optional `profile.productType` (`Stocks`, `ETFs`, `Bonds`, `Other`) switches the prompt to that product type. When it is unset or `Stocks`, the prompt is the original stock prompt, unchanged. For the other types the prompt asks for that product instead of company shares, adds a `Product type` line to the investment profile, and adds rules: company-only fields (`pe`, `sectorAvgPe`, `revGrowth`, `de`, `moat`) come back as `"N/A"`, yield goes in `divYield`, and product facts (expense ratio, fund size, maturity, accumulating/distributing) go in `deNote`/`divNote`. The report hides a `"N/A"` moat badge.
 
 #### `renderReportHtml(data, profile)`
 
