@@ -27,9 +27,23 @@ function parseMoney(value) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-function formatUsd(value) {
+const CURRENCY_SYMBOLS = { USD: '$', GBP: '£', EUR: '€', JPY: '¥', ILS: '₪', CHF: 'CHF ' }
+
+// Yahoo quotes London and Tel Aviv listings in minor units (pence, agorot).
+const MINOR_CURRENCY_UNITS = { GBp: 'GBP', GBX: 'GBP', ILA: 'ILS' }
+
+function toMajorCurrency(price, currency) {
+  const code = String(currency || 'USD')
+  const major = MINOR_CURRENCY_UNITS[code]
+  if (major) return { price: typeof price === 'number' ? price / 100 : price, currency: major }
+  return { price, currency: code.toUpperCase() }
+}
+
+function formatPrice(value, currency = 'USD') {
   if (!Number.isFinite(value)) return null
-  return `$${value.toFixed(2)}`
+  const code = String(currency || 'USD').toUpperCase()
+  const symbol = CURRENCY_SYMBOLS[code] ?? `${code} `
+  return `${symbol}${value.toFixed(2)}`
 }
 
 function getFallbackTargetPercents(rating) {
@@ -39,7 +53,7 @@ function getFallbackTargetPercents(rating) {
   return { up: 0.12, down: 0.1 }
 }
 
-function reconcileTargetsWithLivePrice(stock, livePrice) {
+function reconcileTargetsWithLivePrice(stock, livePrice, currency = 'USD') {
   if (!stock || typeof stock !== 'object' || !Number.isFinite(livePrice) || livePrice <= 0) return stock
 
   const modelCurrent = parseMoney(stock.currentPrice)
@@ -84,20 +98,30 @@ function reconcileTargetsWithLivePrice(stock, livePrice) {
 
   return {
     ...stock,
-    currentPrice: formatUsd(livePrice),
-    bullTarget: formatUsd(nextBull),
-    bearTarget: formatUsd(nextBear),
+    currentPrice: formatPrice(livePrice, currency),
+    bullTarget: formatPrice(nextBull, currency),
+    bearTarget: formatPrice(nextBear, currency),
     bullPct: 85,
     currentPct: 45,
     bearPct: 10,
-    ...(Number.isFinite(nextEntryLow) && nextEntryLow > 0 ? { entryLow: formatUsd(nextEntryLow) } : {}),
-    ...(Number.isFinite(nextEntryHigh) && nextEntryHigh > 0 ? { entryHigh: formatUsd(nextEntryHigh) } : {}),
-    ...(Number.isFinite(nextStopLoss) && nextStopLoss > 0 ? { stopLoss: formatUsd(nextStopLoss) } : {}),
+    ...(Number.isFinite(nextEntryLow) && nextEntryLow > 0 ? { entryLow: formatPrice(nextEntryLow, currency) } : {}),
+    ...(Number.isFinite(nextEntryHigh) && nextEntryHigh > 0 ? { entryHigh: formatPrice(nextEntryHigh, currency) } : {}),
+    ...(Number.isFinite(nextStopLoss) && nextStopLoss > 0 ? { stopLoss: formatPrice(nextStopLoss, currency) } : {}),
   }
 }
 
+// Yahoo exchange suffixes (CSPX.L, IWDA.AS, TEVA.TA). These must stay as they are.
+const YAHOO_EXCHANGE_SUFFIXES = new Set([
+  'L', 'IL', 'AS', 'DE', 'F', 'PA', 'MI', 'MC', 'SW', 'BR', 'VI', 'LS', 'IR', 'CO', 'ST', 'HE', 'OL',
+  'TO', 'V', 'NE', 'AX', 'NZ', 'HK', 'T', 'SI', 'KS', 'KQ', 'TW', 'SS', 'SZ', 'NS', 'BO', 'TA', 'SA', 'MX', 'JO',
+])
+
 function normalizeTickerForYahoo(ticker) {
-  return String(ticker || '').trim().toUpperCase().replace(/\./g, '-')
+  const symbol = String(ticker || '').trim().toUpperCase()
+  const dot = symbol.lastIndexOf('.')
+  if (dot > 0 && YAHOO_EXCHANGE_SUFFIXES.has(symbol.slice(dot + 1))) return symbol
+  // US share classes use a dash on Yahoo: BRK.B -> BRK-B.
+  return symbol.replace(/\./g, '-')
 }
 
 async function fetchYahooQuotes(tickers) {
@@ -195,18 +219,19 @@ async function enrichReportWithLiveMarketData(report) {
     if (!live) return stock
 
     let next = { ...stock }
-    if (typeof live.price === 'number') {
-      next.livePrice = live.price.toFixed(2)
-      next = reconcileTargetsWithLivePrice(next, live.price)
+    const { price: livePrice, currency: liveCurrency } = toMajorCurrency(live.price, live.currency)
+    if (typeof livePrice === 'number') {
+      next.livePrice = livePrice.toFixed(2)
+      next = reconcileTargetsWithLivePrice(next, livePrice, liveCurrency)
     }
     if (typeof live.changePct === 'number') {
       next.liveChangePct = live.changePct.toFixed(2)
       next.revGrowthPositive = live.changePct >= 0
     }
     if (typeof live.change === 'number') {
-      next.liveChange = live.change.toFixed(2)
+      next.liveChange = toMajorCurrency(live.change, live.currency).price.toFixed(2)
     }
-    next.liveCurrency = live.currency
+    next.liveCurrency = liveCurrency
     next.liveAsOf = live.asOf
     next.liveMarketState = live.marketState
     next.liveDataSource = 'Yahoo Finance'

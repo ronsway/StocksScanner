@@ -261,7 +261,7 @@ Requirements:
 - buyPct + holdPct + sellPct should sum to 100
 - ratings: "STRONG BUY", "BUY", or "HOLD"
 - moat: "Strong", "Moderate", or "Weak"${product ? `
-- Every entry in "stocks" must be one of the ${product.plural} described above, never an individual company share; use its real exchange ticker and full fund/product name in "company"
+- Every entry in "stocks" must be one of the ${product.plural} described above, never an individual company share; use its Yahoo Finance ticker, with the exchange suffix for non-US listings (for example CSPX.L, IWDA.AS), and its full fund/product name in "company"
 - Ignore the market cap focus where it does not apply to ${product.plural}
 - For fields that only apply to companies (pe, sectorAvgPe, revGrowth, de, moat) return "N/A" and set revGrowthPositive to true, unless a close equivalent exists: put the yield (distribution yield or yield to maturity) in divYield, and put key product facts (expense ratio, fund size, maturity, accumulating/distributing) in deNote and divNote
 - revBars: relative price or NAV trend over the last 5 years instead of revenue
